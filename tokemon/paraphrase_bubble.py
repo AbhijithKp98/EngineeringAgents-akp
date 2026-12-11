@@ -7,7 +7,10 @@ Jargon, selected text in the active app is grabbed and processed automatically.
 """
 from __future__ import annotations
 import json
+import math
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -19,8 +22,18 @@ from pathlib import Path
 
 import pyperclip
 from pynput import keyboard
-from PyQt6.QtCore import QBuffer, QIODevice, QObject, QPoint, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPixmap
+import PyQt6
+from PyQt6.QtCore import QBuffer, QDir, QIODevice, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QGuiApplication,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -40,6 +53,8 @@ from PyQt6.QtWidgets import (
 
 from clipboard_store import ClipboardStore, DEFAULT_CATEGORIES, TIME_FILTERS, format_short_datetime, matches_time_filter
 
+BASE_DIR = Path(__file__).resolve().parent
+ICON_PATH = BASE_DIR / "assets" / "icon.png"
 CONFIG_PATH = Path.home() / ".paraphrase_bubble.json"
 DEFAULTS = {
     "api_key": "",
@@ -287,13 +302,13 @@ def grab_selection(target_app=None, on_restore=None):
         text = sentinel
         for _ in range(30):  # up to ~1.5s
             time.sleep(0.05)
-            text = pyperclip.paste()
+            text = pyperclip.paste() or ""
             if text != sentinel:
                 break
 
         if text == sentinel:
             return None, None  # nothing selected; let user type/paste or use existing input
-        if not text.strip():
+        if not text or not text.strip():
             return None, None
         return text, None
     except Exception as e:
@@ -343,11 +358,46 @@ def make_floating(w, accept_focus=False):
     w.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
 
 
+# --- logo begin ---------------------------------------------------------------
+def draw_rewrite_glyph(p, s):
+    """White 'AI rewrites your text' mark, drawn in a square of side `s`:
+    two lines of text (the second one still being rewritten, tipped with a sparkle)
+    above a bold '.ai'."""
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("white"))
+
+    # text lines
+    h = s * 0.075
+    p.drawRoundedRect(QRectF(s * 0.22, s * 0.2, s * 0.56, h), h / 2, h / 2)
+    p.drawRoundedRect(QRectF(s * 0.22, s * 0.34, s * 0.30, h), h / 2, h / 2)
+
+    # four-point sparkle at the end of the second line (the "AI is writing here" cue)
+    cx, cy, R, r = s * 0.66, s * 0.375, s * 0.13, s * 0.04
+    star = QPainterPath()
+    for i in range(8):
+        ang = i * math.pi / 4
+        rad = R if i % 2 == 0 else r
+        pt = QPointF(cx + rad * math.sin(ang), cy - rad * math.cos(ang))
+        star.moveTo(pt) if i == 0 else star.lineTo(pt)
+    star.closeSubpath()
+    p.drawPath(star)
+
+    # ".ai" wordmark
+    f = QFont("Helvetica Neue")
+    f.setBold(True)
+    f.setPixelSize(max(8, int(s * 0.34)))
+    p.setFont(f)
+    p.setPen(QColor("white"))
+    p.drawText(QRectF(0, s * 0.5, s, s * 0.34), Qt.AlignmentFlag.AlignCenter, ".ai")
+# --- logo end -----------------------------------------------------------------
+
+
 class Bubble(QWidget):
     clicked = pyqtSignal()
     moved = pyqtSignal(QPoint)
     menu_requested = pyqtSignal(QPoint)
-    SIZE = 52
+    SIZE = 62
 
     def __init__(self):
         super().__init__()
@@ -358,10 +408,34 @@ class Bubble(QWidget):
         self._press = None
         self._drag = False
         self.busy = False
+        # Use assets/icon.png on the bubble too (falls back to the drawn logo if missing).
+        self._icon_pm = None
+        if ICON_PATH.exists():
+            pm = QPixmap(str(ICON_PATH))
+            if not pm.isNull():
+                # Crop to the orb itself (removing the surrounding black background).
+                if pm.width() == 1448 and pm.height() == 1086:
+                    pm = pm.copy(372, 172, 708, 708)
+                dpr = 2  # render at 2x so it stays sharp on Retina screens
+                pm = pm.scaled(
+                    self.SIZE * dpr, self.SIZE * dpr,
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                pm.setDevicePixelRatio(dpr)
+                self._icon_pm = pm
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self._icon_pm is not None:
+            p.setOpacity(0.55 if self.busy else 1.0)
+            clip = QPainterPath()
+            clip.addEllipse(2, 2, self.SIZE - 4, self.SIZE - 4)
+            p.setClipPath(clip)
+            p.drawPixmap(0, 0, self._icon_pm)
+            return
         g = QLinearGradient(0, 0, self.SIZE, self.SIZE)
         g.setColorAt(0, QColor("#7c5cff"))
         g.setColorAt(1, QColor("#4a90ff"))
@@ -369,9 +443,7 @@ class Bubble(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setOpacity(0.55 if self.busy else 1.0)
         p.drawEllipse(2, 2, self.SIZE - 4, self.SIZE - 4)
-        p.setPen(QColor("white"))
-        p.setFont(QFont("Helvetica Neue", 22))
-        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "✎")
+        draw_rewrite_glyph(p, self.SIZE)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.RightButton:
@@ -1267,11 +1339,22 @@ def make_app_icon():
     p.setPen(Qt.PenStyle.NoPen)
     margin = 36
     p.drawRoundedRect(margin, margin, size - 2 * margin, size - 2 * margin, 108, 108)
-    p.setPen(QColor("white"))
-    p.setFont(QFont("Helvetica Neue", 230))
-    p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "✎")
+    p.save()
+    p.translate(86, 86)
+    draw_rewrite_glyph(p, size - 2 * 86)
+    p.restore()
     p.end()
     return QIcon(pm)
+
+
+def load_app_icon():
+    """Prefer assets/icon.png; fall back to the drawn icon if it's missing or unreadable."""
+    if ICON_PATH.exists():
+        icon = QIcon(str(ICON_PATH))
+        if not icon.isNull():
+            return icon
+        print("Could not read icon:", ICON_PATH, file=sys.stderr)
+    return make_app_icon()
 
 
 def show_dock_icon(qicon):
@@ -1292,11 +1375,54 @@ def show_dock_icon(qicon):
         pass
 
 
+def _ensure_qt_plugins_visible():
+    """Work around macOS UF_HIDDEN on dot-directories (e.g. .venv in ~/Documents)
+    that prevents Qt's QDir-based plugin loader from finding libqcocoa.dylib."""
+    if sys.platform != "darwin":
+        return
+    plugins_dir = Path(PyQt6.__file__).resolve().parent / "Qt6" / "plugins"
+    platforms_dir = plugins_dir / "platforms"
+    if not platforms_dir.is_dir():
+        return
+    if any(name.endswith(".dylib") for name in QDir(str(platforms_dir)).entryList()):
+        return
+    src_cocoa = platforms_dir / "libqcocoa.dylib"
+    if not src_cocoa.exists():
+        return
+    cache_dir = Path.home() / "Library" / "Caches" / "ParaphraseBubble" / "qt6_plugins"
+    dst_cocoa = cache_dir / "platforms" / "libqcocoa.dylib"
+    try:
+        src_st = src_cocoa.stat()
+        needs_copy = not dst_cocoa.exists() or (
+            dst_cocoa.stat().st_size != src_st.st_size
+            or int(dst_cocoa.stat().st_mtime) != int(src_st.st_mtime)
+            or bool(dst_cocoa.stat().st_flags & getattr(stat, "UF_HIDDEN", 0))
+        )
+        if needs_copy:
+            if cache_dir.exists():
+                shutil.rmtree(cache_dir)
+            shutil.copytree(plugins_dir, cache_dir, copy_function=shutil.copy)
+            uf_hidden = getattr(stat, "UF_HIDDEN", 0)
+            if uf_hidden:
+                for root, dirs, files in os.walk(cache_dir):
+                    for name in ("", *dirs, *files):
+                        p = os.path.join(root, name) if name else root
+                        st_flags = os.stat(p).st_flags
+                        if st_flags & uf_hidden:
+                            os.chflags(p, st_flags & ~uf_hidden)
+            os.utime(dst_cocoa, (src_st.st_atime, src_st.st_mtime))
+        os.environ.setdefault("QT_PLUGIN_PATH", str(cache_dir))
+        os.environ.setdefault("QT_QPA_PLATFORM_PLUGIN_PATH", str(cache_dir / "platforms"))
+    except Exception as e:
+        print("Could not prepare Qt plugin cache:", e, file=sys.stderr)
+
+
 def main():
+    _ensure_qt_plugins_visible()
     qapp = QApplication(sys.argv)
     qapp.setApplicationName("Paraphrase Bubble")
     qapp.setQuitOnLastWindowClosed(False)
-    icon = make_app_icon()
+    icon = load_app_icon()
     qapp.setWindowIcon(icon)
     app = App()  # noqa: F841  (keep a reference alive)
     QTimer.singleShot(150, lambda: show_dock_icon(icon))

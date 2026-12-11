@@ -8,13 +8,20 @@ APP_DIR="$(pwd)"
 LABEL="com.paraphrasebubble.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs/ParaphraseBubble"
+SUPPORT_DIR="$HOME/Library/Application Support/ParaphraseBubble"
+VENV_DIR="$SUPPORT_DIR/venv"
 
 echo "Setting up a virtual environment and installing dependencies…"
-python3 -m venv .venv
-./.venv/bin/pip install --quiet --upgrade pip
-./.venv/bin/pip install --quiet -r requirements.txt
-
-mkdir -p "$LOG_DIR"
+mkdir -p "$SUPPORT_DIR" "$LOG_DIR"
+cp "$APP_DIR/paraphrase_bubble.py" "$APP_DIR/clipboard_store.py" "$SUPPORT_DIR/"
+rm -rf "$SUPPORT_DIR/assets"
+if [ -d "$APP_DIR/assets" ]; then
+  cp -R "$APP_DIR/assets" "$SUPPORT_DIR/assets"
+fi
+python3 -m venv "$VENV_DIR"
+"$VENV_DIR/bin/pip" install --quiet --upgrade pip
+"$VENV_DIR/bin/pip" install --quiet -r requirements.txt
+chflags -R nohidden "$VENV_DIR" 2>/dev/null || true
 
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -26,11 +33,11 @@ cat > "$PLIST" <<PLIST
   <string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$APP_DIR/.venv/bin/python</string>
-    <string>$APP_DIR/paraphrase_bubble.py</string>
+    <string>$VENV_DIR/bin/python</string>
+    <string>$SUPPORT_DIR/paraphrase_bubble.py</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>$APP_DIR</string>
+  <string>$SUPPORT_DIR</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
