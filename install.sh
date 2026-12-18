@@ -13,7 +13,7 @@ VENV_DIR="$SUPPORT_DIR/venv"
 
 echo "Setting up a virtual environment and installing dependencies…"
 mkdir -p "$SUPPORT_DIR" "$LOG_DIR"
-cp "$APP_DIR/paraphrase_bubble.py" "$APP_DIR/clipboard_store.py" "$SUPPORT_DIR/"
+cp "$APP_DIR/paraphrase_bubble.py" "$APP_DIR/clipboard_store.py" "$APP_DIR/schema_validator.py" "$SUPPORT_DIR/"
 rm -rf "$SUPPORT_DIR/assets"
 if [ -d "$APP_DIR/assets" ]; then
   cp -R "$APP_DIR/assets" "$SUPPORT_DIR/assets"
