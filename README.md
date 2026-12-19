@@ -117,9 +117,9 @@ Baseline task-set comparison (`python3 benchmark.py --quick`):
 
 | Model | Success | Valid-JSON Rate | Avg Latency | Est. Cost |
 |---|---|---|---|---|
-| gemini-3.5-flash-lite | 1/1 (100%) | 1/1 (100%) | 1239 ms | $0.000015 |
-| gemini-3.1-flash-lite | 1/1 (100%) | 1/1 (100%) | 1424 ms | $0.000011 |
-| gemini-flash-lite-latest | 1/1 (100%) | 1/1 (100%) | 675 ms | $0.000015 |
-| gemini-3.1-flash-lite-preview | 1/1 (100%) | 1/1 (100%) | 2359 ms | $0.000011 |
-| gemini-3-flash-preview | 0/1 (0%) | 0/1 (0%) | 3296 ms | $0.000020 |
-| gemma-4-26b-a4b-it | 1/1 (100%) | 1/1 (100%) | 1863 ms | $0.000008 |
+| gemini-3.5-flash-lite | 1/1 (100%) | 1/1 (100%) | 902 ms | $0.000015 |
+| gemini-3.1-flash-lite | 1/1 (100%) | 1/1 (100%) | 995 ms | $0.000011 |
+| gemini-flash-lite-latest | 1/1 (100%) | 1/1 (100%) | 1512 ms | $0.000015 |
+| gemini-3.1-flash-lite-preview | 1/1 (100%) | 1/1 (100%) | 1260 ms | $0.000011 |
+| gemini-3-flash-preview | 0/1 (0%) | 0/1 (0%) | 3948 ms | $0.000017 |
+| gemma-4-26b-a4b-it | 0/1 (0%) | 0/1 (0%) | 1741 ms | $0.000000 |
